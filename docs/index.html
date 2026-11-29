@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Paper Trader · live imaginary-money dashboard</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #151b23; --panel2: #1b2330; --line: #283241; --text: #e6edf3; --muted: #8b98a9;
+    --green: #3fb950; --red: #f85149; --blue: #58a6ff; --amber: #d29922; --violet: #bc8cff;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px;
+           padding: 18px 24px 10px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; letter-spacing: .2px; }
+  header h1 span { color: var(--muted); font-weight: 400; font-size: 13px; margin-left: 8px; }
+  #updated { color: var(--muted); font-size: 12px; }
+  .tabs { display: flex; gap: 6px; padding: 12px 24px 0; flex-wrap: wrap; }
+  .tab { background: var(--panel); border: 1px solid var(--line); color: var(--muted); border-radius: 8px 8px 0 0;
+         padding: 8px 14px; cursor: pointer; font-size: 13px; }
+  .tab.active { color: var(--text); background: var(--panel2); border-bottom-color: var(--panel2); }
+  .tab .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; background: var(--muted); }
+  .tab .dot.open { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  main { padding: 0 24px 40px; }
+  .book { background: var(--panel2); border: 1px solid var(--line); border-radius: 0 10px 10px 10px; padding: 18px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-bottom: 16px; }
+  .kpi { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+  .kpi .l { color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: .5px; }
+  .kpi .v { font-size: 20px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .kpi .s { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .pos { color: var(--green); } .neg { color: var(--red); }
+  .grid2 { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; margin-bottom: 14px; }
+  .card h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-bottom: 4px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+  svg { width: 100%; height: auto; display: block; }
+  .tip { position: fixed; pointer-events: none; background: #0b0f14ee; border: 1px solid var(--line); border-radius: 6px;
+         padding: 6px 8px; font-size: 12px; display: none; z-index: 10; font-variant-numeric: tabular-nums; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 5px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  .scroll { max-height: 320px; overflow: auto; }
+  .bar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; margin: 3px 0 9px; }
+  .bar > div { height: 100%; background: var(--blue); }
+  .brow { display: flex; justify-content: space-between; font-size: 12.5px; }
+  .muted { color: var(--muted); }
+  .pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11.5px; border: 1px solid var(--line); }
+  .pill.on { color: var(--green); border-color: #2e6b3a; } .pill.off { color: var(--amber); border-color: #6b5a2e; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 18px; line-height: 1.6; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  .warn { background: #3a2a10; border: 1px solid #6b5a2e; color: #f0c674; padding: 8px 12px; border-radius: 6px; margin-bottom: 12px; font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Paper Trader <span>imaginary money · real market prices · all costs included</span></h1>
+  <div id="updated">loading…</div>
+</header>
+<div class="tabs" id="tabs"></div>
+<main id="main"><div class="empty">Loading…</div></main>
+<div class="tip" id="tip"></div>
+
+<script>
+const DATA = "data/";
+const REFRESH_MS = 60000;
+let BOOKS = [], ACTIVE = null, CACHE = {};
+
+const fmtMoney = (v, b, dp) => v == null ? "–" : (v < 0 ? "-" : "") + b.ccy_symbol + new Intl.NumberFormat(b.currency === "INR" ? "en-IN" : "en-US",
+  { minimumFractionDigits: dp ?? 2, maximumFractionDigits: dp ?? 2 }).format(Math.abs(v));
+const fmtPrice = (v, b) => v == null ? "–" : fmtMoney(v, b, Math.abs(v) < 1 ? 4 : Math.abs(v) < 10 ? 3 : 2);
+const fmtPct = v => v == null ? "–" : (v > 0 ? "+" : "") + v.toFixed(2) + "%";
+const cls = v => v == null ? "" : v > 0 ? "pos" : v < 0 ? "neg" : "";
+const ist = iso => iso ? new Date(iso).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }) + " IST" : "–";
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const nameOf = s => s.replace(/\.NS$/, "").replace(/-USD$/, "");
+
+async function getJSON(path) {
+  const r = await fetch(DATA + path + "?t=" + Date.now(), { cache: "no-store" });
+  if (!r.ok) throw new Error(path + " " + r.status);
+  return r.json();
+}
+
+async function load() {
+  try {
+    const sum = await getJSON("summary.json");
+    BOOKS = sum.books || [];
+    document.getElementById("updated").textContent = "updated " + ist(sum.updated_at) + " · refreshes every minute";
+    if (!BOOKS.length) {
+      document.getElementById("main").innerHTML = '<div class="empty">Waiting for the first run.<br><br>' +
+        'Open the <b>Actions</b> tab of this repository, choose <b>paper-trader</b> and click <b>Run workflow</b>.</div>';
+      return;
+    }
+    for (const b of BOOKS) CACHE[b.book] = await getJSON(b.book + ".json");
+    if (!ACTIVE || !CACHE[ACTIVE]) ACTIVE = BOOKS[0].book;
+    renderTabs(); render();
+  } catch (e) {
+    document.getElementById("main").innerHTML = '<div class="empty">Could not load data: ' + esc(e.message) + '</div>';
+  }
+}
+
+function renderTabs() {
+  document.getElementById("tabs").innerHTML = BOOKS.map(b => {
+    const r = CACHE[b.book];
+    return `<div class="tab ${b.book === ACTIVE ? "active" : ""}" data-b="${b.book}">
+      <span class="dot ${r.market_open ? "open" : ""}"></span>${esc(r.label)} <span class="${cls(r.return_pct)}">${fmtPct(r.return_pct)}</span></div>`;
+  }).join("");
+  document.querySelectorAll(".tab").forEach(t => t.onclick = () => { ACTIVE = t.dataset.b; renderTabs(); render(); });
+}
+
+function kpi(label, value, sub, c) {
+  return `<div class="kpi"><div class="l">${label}</div><div class="v ${c || ""}">${value}</div><div class="s">${sub || ""}</div></div>`;
+}
+
+function render() {
+  const b = CACHE[ACTIVE];
+  const pnl = b.equity - b.initial_capital;
+  const edge = b.return_pct != null && b.bh_return_pct != null ? b.return_pct - b.bh_return_pct : null;
+  let h = "";
+  if (b.status === "stale") h += `<div class="warn">The data source did not answer on the last run (${esc(b.note || "")}). Numbers below are from the last good run.</div>`;
+  h += `<div class="kpis">
+    ${kpi("Equity", fmtMoney(b.equity, b), "started with " + fmtMoney(b.initial_capital, b, 0))}
+    ${kpi("Profit / loss", fmtMoney(pnl, b), fmtPct(b.return_pct) + " since " + ist(b.started_at).replace(" IST", ""), cls(pnl))}
+    ${kpi("vs buy &amp; hold", fmtPct(edge), "buy &amp; hold: " + fmtPct(b.bh_return_pct) + (b.index_return_pct != null ? " · index: " + fmtPct(b.index_return_pct) : ""), cls(edge))}
+    ${kpi("Max drawdown", fmtPct(b.max_drawdown_pct), "worst fall from a peak", b.max_drawdown_pct < -5 ? "neg" : "")}
+    ${kpi("Fees &amp; taxes paid", fmtMoney(b.fees_paid, b), b.num_trades + " trades" + (b.win_rate_pct != null ? " · " + b.win_rate_pct.toFixed(0) + "% of sells in profit" : ""))}
+    ${kpi("Cash / invested", fmtMoney(b.cash, b, 0), "invested " + fmtMoney(b.invested, b, 0))}
+  </div>`;
+  h += `<div class="grid2"><div>
+    <div class="card"><h3>Equity since going live</h3>
+      <div class="legend"><span><i style="background:var(--blue)"></i>this algorithm</span><span><i style="background:var(--muted)"></i>equal-weight buy &amp; hold</span><span><i style="background:var(--violet)"></i>benchmark index</span></div>
+      <div id="chart"></div>
+      <div class="muted" style="font-size:12px;margin-top:4px">Last bar processed: ${ist(b.last_bar)} · market ${b.market_open ? '<span class="pos">open</span>' : "closed"}</div>
+    </div>
+    <div class="card"><h3>Open positions</h3>${positionsTable(b)}</div>
+    <div class="card"><h3>Recent trades</h3><div class="scroll">${tradesTable(b)}</div></div>
+  </div><div>
+    <div class="card"><h3>How the algorithm is allocating</h3>${brain(b)}</div>
+    <div class="card"><h3>Risk controls</h3>${risk(b)}</div>
+    <div class="card"><h3>Orders waiting for the next bar</h3>${pending(b)}</div>
+    <div class="card"><h3>Historical replay (before going live)</h3>${backtest(b)}</div>
+  </div></div>
+  <div class="note">Paper trading with imaginary money, for learning. Prices come from free public feeds and can be delayed.
+  Fills are simulated at the next bar's open with slippage, and every fee and tax in the cost model is deducted.
+  A few days of results are mostly noise: judge it against buy &amp; hold over weeks. This is not investment advice.</div>`;
+  document.getElementById("main").innerHTML = `<div class="book">${h}</div>`;
+  const pts = b.equity_curve || [];
+  lineChart(document.getElementById("chart"), [
+    { name: "algorithm", color: "var(--blue)", pts: pts.map(p => [p[0], p[1]]) },
+    { name: "buy & hold", color: "var(--muted)", pts: pts.map(p => [p[0], p[2]]) },
+    { name: "index", color: "var(--violet)", pts: pts.map(p => [p[0], p[3]]) },
+  ], b);
+  const bc = document.getElementById("btchart");
+  if (bc && b.backtest && b.backtest.curve) lineChart(bc, [
+    { name: "algorithm", color: "var(--blue)", pts: b.backtest.curve.map(p => [p[0], p[1]]) },
+    { name: "buy & hold", color: "var(--muted)", pts: b.backtest.curve.map(p => [p[0], p[2]]) },
+  ], b, 170);
+}
+
+function positionsTable(b) {
+  if (!b.positions.length) return '<div class="muted">No open positions — all cash.</div>';
+  return `<table><tr><th>Symbol</th><th>Qty</th><th>Avg cost</th><th>Last</th><th>Value</th><th>Weight</th><th>P/L</th></tr>` +
+    b.positions.map(p => `<tr><td>${esc(nameOf(p.symbol))}</td><td>${p.qty}</td><td>${fmtPrice(p.avg_cost, b)}</td><td>${fmtPrice(p.last, b)}</td>
+      <td>${fmtMoney(p.value, b, 0)}</td><td>${p.weight_pct.toFixed(1)}%</td><td class="${cls(p.unrealized)}">${fmtMoney(p.unrealized, b)} (${fmtPct(p.unrealized_pct)})</td></tr>`).join("") + "</table>";
+}
+
+function tradesTable(b) {
+  if (!b.trades.length) return '<div class="muted">No trades yet.</div>';
+  return `<table><tr><th>Time</th><th>Side</th><th>Symbol</th><th>Qty</th><th>Price</th><th>Fees</th><th>Realised</th><th>Why</th></tr>` +
+    b.trades.map(t => `<tr><td>${ist(t.time).replace(" IST", "")}</td><td class="${t.side === "BUY" ? "pos" : "neg"}">${t.side}</td>
+      <td>${esc(nameOf(t.symbol))}</td><td>${t.qty}</td><td>${fmtPrice(t.price, b)}</td><td>${fmtMoney(t.fees, b)}</td>
+      <td class="${cls(t.pnl)}">${t.pnl == null ? "" : fmtMoney(t.pnl, b)}</td><td class="muted">${esc(t.reason)}</td></tr>`).join("") + "</table>";
+}
+
+const EXPERT_DESC = { trend: "trend following", pullback: "buy dips in uptrends", rotation: "momentum rotation", hold: "buy &amp; hold" };
+function brain(b) {
+  const a = b.allocator || {};
+  return Object.keys(a).map(e => `<div class="brow"><span>${EXPERT_DESC[e] || e}</span>
+      <span>${(a[e] * 100).toFixed(0)}% · <span class="${cls(b.expert_return_pct[e])}">${fmtPct(b.expert_return_pct[e])}</span></span></div>
+      <div class="bar"><div style="width:${(a[e] * 100).toFixed(1)}%"></div></div>`).join("") +
+    '<div class="muted" style="font-size:12px">Share of capital each strategy gets, and what it would have made on its own after costs since going live. Money moves toward whatever has been working recently.</div>';
+}
+
+function risk(b) {
+  const r = b.risk || {};
+  const row = (k, v) => `<div class="brow" style="margin-bottom:5px"><span class="muted">${k}</span><span>${v}</span></div>`;
+  return row("Market regime", r.risk_off ? '<span class="pill off">risk-off · exposure halved</span>' : '<span class="pill on">risk-on</span>') +
+    row("Target exposure", r.gross_target != null ? (r.gross_target * 100).toFixed(0) + "% of equity" : "–") +
+    row("Estimated volatility", r.est_vol != null ? (r.est_vol * 100).toFixed(1) + "% / yr" : "–") +
+    row("Volatility brake", r.vol_scale != null ? "× " + r.vol_scale.toFixed(2) : "–") +
+    row("Drawdown brake", r.dd_scale != null ? "× " + r.dd_scale.toFixed(2) + " (drawdown " + ((r.drawdown || 0) * 100).toFixed(1) + "%)" : "–");
+}
+
+function pending(b) {
+  if (!b.pending_orders.length) return '<div class="muted">None.</div>';
+  return "<table><tr><th>Symbol</th><th>Target</th><th>Why</th></tr>" + b.pending_orders.map(o =>
+    `<tr><td>${esc(nameOf(o.symbol))}</td><td>${o.target_weight_pct.toFixed(1)}%</td><td class="muted">${esc(o.reason)}</td></tr>`).join("") + "</table>";
+}
+
+function backtest(b) {
+  const t = b.backtest;
+  if (!t) return '<div class="muted">Not available.</div>';
+  return `<div class="brow"><span class="muted">Period</span><span>${ist(t.start).replace(" IST", "")} → ${ist(t.end).replace(" IST", "")}</span></div>
+    <div class="brow"><span class="muted">Algorithm</span><span class="${cls(t.return_pct)}">${fmtPct(t.return_pct)} (max DD ${fmtPct(t.max_drawdown_pct)})</span></div>
+    <div class="brow"><span class="muted">Buy &amp; hold</span><span class="${cls(t.bh_return_pct)}">${fmtPct(t.bh_return_pct)}</span></div>
+    <div class="brow"><span class="muted">Trades / fees</span><span>${t.num_trades} / ${fmtMoney(t.fees_paid, b)}</span></div>
+    <div id="btchart" style="margin-top:8px"></div>
+    <div class="muted" style="font-size:12px">Same code replayed on the history it was given at the first run. Parameters were not tuned on this data, but a short replay still proves very little.</div>`;
+}
+
+function lineChart(el, series, b, H) {
+  H = H || 260; const W = H < 200 ? 420 : 800, P = { l: 64, r: 12, t: 10, b: 24 };
+  const xs = series[0].pts.map(p => new Date(p[0]).getTime());
+  if (xs.length < 2) { el.innerHTML = '<div class="muted" style="padding:30px 0">The chart fills in as new bars arrive.</div>'; return; }
+  const vals = series.flatMap(s => s.pts.map(p => p[1]).filter(v => v != null));
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo) * 0.08 || hi * 0.01; lo -= pad; hi += pad;
+  const n = xs.length, X = i => P.l + (W - P.l - P.r) * i / (n - 1), Y = v => P.t + (H - P.t - P.b) * (1 - (v - lo) / (hi - lo));
+  let g = "";
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + (hi - lo) * i / 4, y = Y(v);
+    g += `<line x1="${P.l}" x2="${W - P.r}" y1="${y}" y2="${y}" style="stroke:var(--line)" stroke-width="1"/>` +
+         `<text x="${P.l - 6}" y="${y + 4}" text-anchor="end" style="fill:var(--muted)" font-size="11">${fmtMoney(v, b, 0)}</text>`;
+  }
+  for (let i = 0; i < 5; i++) {
+    const j = Math.round((n - 1) * i / 4);
+    g += `<text x="${X(j)}" y="${H - 6}" text-anchor="${i === 0 ? "start" : i === 4 ? "end" : "middle"}" style="fill:var(--muted)" font-size="11">${new Date(xs[j]).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false })}</text>`;
+  }
+  const paths = series.slice().reverse().map(s => {
+    let d = "", pen = false;
+    s.pts.forEach((p, i) => { if (p[1] == null) { pen = false; return; } d += (pen ? "L" : "M") + X(i).toFixed(1) + "," + Y(p[1]).toFixed(1); pen = true; });
+    return `<path d="${d}" fill="none" style="stroke:${s.color}" stroke-width="${s.name === "algorithm" ? 2.2 : 1.4}" stroke-linejoin="round"/>`;
+  }).join("");
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}">${g}${paths}<line id="xh" y1="${P.t}" y2="${H - P.b}" style="stroke:var(--muted)" stroke-dasharray="3,3" visibility="hidden"/><rect x="${P.l}" y="${P.t}" width="${W - P.l - P.r}" height="${H - P.t - P.b}" fill="transparent"/></svg>`;
+  const svg = el.querySelector("svg"), xh = svg.querySelector("#xh"), tip = document.getElementById("tip");
+  svg.onmousemove = ev => {
+    const r = svg.getBoundingClientRect(), x = (ev.clientX - r.left) * W / r.width;
+    const i = Math.max(0, Math.min(n - 1, Math.round((x - P.l) / (W - P.l - P.r) * (n - 1))));
+    xh.setAttribute("x1", X(i)); xh.setAttribute("x2", X(i)); xh.setAttribute("visibility", "visible");
+    tip.style.display = "block"; tip.style.left = (ev.clientX + 14) + "px"; tip.style.top = (ev.clientY + 10) + "px";
+    tip.innerHTML = `<div class="muted">${ist(series[0].pts[i][0])}</div>` + series.filter(s => s.pts[i][1] != null)
+      .map(s => `<div><span style="color:${s.color}">●</span> ${s.name}: ${fmtMoney(s.pts[i][1], b)}</div>`).join("");
+  };
+  svg.onmouseleave = () => { tip.style.display = "none"; xh.setAttribute("visibility", "hidden"); };
+}
+
+load();
+setInterval(load, REFRESH_MS);
+</script>
+</body>
+</html>
